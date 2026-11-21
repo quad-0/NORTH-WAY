@@ -426,6 +426,8 @@ body:not(.pm) #tabs li.m7{display:none}
 <main class="wrap">
   <div id="results" hidden></div>
 
+  <div id="adsBox" hidden></div>
+
   <section id="v-qyt" hidden>
     <h2 data-i="qyt_h"></h2>
     <p class="lead" data-i="qyt_lead"></p>
@@ -1171,6 +1173,7 @@ function renderResults(){
 
 function applyView(){
   var searching = query().length > 0;
+  try { paintAds(); } catch(e){}
   document.body.classList.toggle("pm", pageMode);
   VIEWS.forEach(function(v){ document.getElementById("v-" + v).hidden = searching || v !== view; });
   document.getElementById("results").hidden = !searching;
@@ -1260,6 +1263,7 @@ function render(){
     var li = el("li", v === "far" ? "wide" : null); li.appendChild(tabBtn(v)); bl.appendChild(li);
   });
 
+  try { renderCustomViews(); } catch(e){}
   var f = document.getElementById("flights"); f.textContent = "";
   if (!FLIGHTS.length) { var em = el("div","row"); em.style.gridTemplateColumns = "1fr"; em.appendChild(el("div","d",s.flights_empty)); f.appendChild(em); }
   FLIGHTS.forEach(function(r){
@@ -1495,7 +1499,86 @@ function initWx(){ renderWx(); wxLoad(wxPlace); }
 var TABCFG = null;
 function tabCfg(v){ if (!TABCFG) return null; for (var i = 0; i < TABCFG.length; i++) if (TABCFG[i].id === v) return TABCFG[i]; return null; }
 function tabShown(v){ var c = tabCfg(v); return !c || c.show !== false; }
-function tabName(v, l){ var c = tabCfg(v), L = l || lang; var n = c && c.name && c.name[L]; return n ? n : T[L]["tab_" + v]; }
+function tabName(v, l){ var c = tabCfg(v), L = l || lang; var n = c && c.name && c.name[L]; if (n) return n; if (T[L]["tab_" + v]) return T[L]["tab_" + v]; return catName(v, L) || v; }
+/* ---- Ads and your own categories (the owner adds them in Only owner; nothing shows until he does) ---- */
+var CATS = [], LISTINGS = [], ADS = [];
+function L3(a, b, c){ return lang === "ar" ? b : (lang === "fr" ? c : a); }
+function catById(id){ for (var i = 0; i < CATS.length; i++) if (CATS[i].id === id) return CATS[i]; return null; }
+function catName(id, L){ var c = catById(id); if (!c) return ""; var n = c.name || {}, t = n[L || lang] || n.en || n.ar || n.fr || ""; return (c.icon ? c.icon + " " : "") + t; }
+function safeTri(o, max){ o = o && typeof o === "object" ? o : {}; return {en:String(o.en || "").slice(0, max), ar:String(o.ar || "").slice(0, max), fr:String(o.fr || "").slice(0, max)}; }
+function httpsOnly(u){ return typeof u === "string" && /^https:\/\//i.test(u) ? u : ""; }
+function mkCustomSection(id){
+  if (document.getElementById("v-" + id)) return;
+  var sec = document.createElement("section"); sec.id = "v-" + id; sec.hidden = true;
+  var far = document.getElementById("v-far"); far.parentNode.insertBefore(sec, far);
+}
+function registerCats(j){
+  var nc = [];
+  if (Array.isArray(j.cats)) j.cats.forEach(function(x){
+    if (x && typeof x.id === "string" && /^c_[a-z0-9]{3,10}$/.test(x.id) && !nc.some(function(y){ return y.id === x.id; })) {
+      var nm = safeTri(x.name, 30); if (nm.en || nm.ar || nm.fr) nc.push({id:x.id, name:nm, icon:String(x.icon || "").slice(0, 4), lead:safeTri(x.lead, 500)});
+    }
+  });
+  VIEWS = VIEWS.filter(function(v){
+    if (v.indexOf("c_") === 0 && !nc.some(function(c){ return c.id === v; })) { var o = document.getElementById("v-" + v); if (o && o.parentNode) o.parentNode.removeChild(o); return false; }
+    return true;
+  });
+  nc.forEach(function(c){ if (VIEWS.indexOf(c.id) < 0) VIEWS.push(c.id); mkCustomSection(c.id); });
+  CATS = nc;
+  if (VIEWS.indexOf(view) < 0) { view = "qyt"; pageMode = false; }
+  LISTINGS = [];
+  if (Array.isArray(j.listings)) j.listings.forEach(function(x){
+    if (!x || !catById(x.cat)) return;
+    var nm = safeTri(x.name, 80); if (!(nm.en || nm.ar || nm.fr)) return;
+    LISTINGS.push({id:String(x.id || ""), cat:x.cat, name:nm, desc:safeTri(x.desc, 500), img:httpsOnly(x.img), phone:/^\+?[0-9 ]{5,20}$/.test(x.phone || "") ? x.phone : "", wa:/^[0-9]{6,15}$/.test(x.wa || "") ? x.wa : "", url:httpsOnly(x.url), area:String(x.area || "").slice(0, 60)});
+  });
+  ADS = [];
+  if (Array.isArray(j.ads)) j.ads.slice(0, 5).forEach(function(x){
+    if (!x) return; var t = safeTri(x.title, 80); if (!(t.en || t.ar || t.fr)) return;
+    ADS.push({id:String(x.id || ""), title:t, text:safeTri(x.text, 500), img:httpsOnly(x.img), url:httpsOnly(x.url), wa:/^[0-9]{6,15}$/.test(x.wa || "") ? x.wa : "", where:x.where === "all" ? "all" : "home"});
+  });
+}
+function linkBtns(o){
+  var d = el("div"); d.style.cssText = "display:flex;flex-wrap:wrap;gap:8px;margin-top:10px";
+  function a(txt, href, ext){ var n = el("a", "btn2", txt); n.href = href; if (ext) { n.target = "_blank"; n.rel = "noopener noreferrer sponsored"; } n.style.cssText = "text-decoration:none;text-align:center;margin:0"; d.appendChild(n); }
+  if (o.phone) a("\uD83D\uDCDE " + L3("Call", "\u0627\u062A\u0635\u0644", "Appeler"), "tel:" + o.phone.replace(/[^0-9+]/g, ""));
+  if (o.wa) a("\uD83D\uDCAC WhatsApp", "https://wa.me/" + o.wa, true);
+  if (o.url) a(L3("Open", "\u0641\u062A\u062D", "Ouvrir"), o.url, true);
+  return d.firstChild ? d : null;
+}
+function boxImg(u, alt){ var im = el("img"); im.src = u; im.alt = alt || ""; im.loading = "lazy"; im.referrerPolicy = "no-referrer"; im.style.cssText = "width:100%;max-height:200px;object-fit:cover;border-radius:6px;margin-top:8px"; return im; }
+function listingNode(it){
+  var c = el("div", "card"), h = el("div", "card-h"); h.appendChild(el("h3", null, tr(it.name))); c.appendChild(h);
+  if (it.area) c.appendChild(el("p", "note", it.area));
+  if (it.img) c.appendChild(boxImg(it.img, tr(it.name)));
+  var d = tr(it.desc); if (d) c.appendChild(el("p", null, d));
+  var b = linkBtns(it); if (b) c.appendChild(b);
+  return c;
+}
+function renderCustomViews(){
+  CATS.forEach(function(c){
+    var sec = document.getElementById("v-" + c.id); if (!sec) return;
+    sec.textContent = ""; sec.appendChild(el("h2", null, catName(c.id)));
+    var ld = tr(c.lead); if (ld) sec.appendChild(el("p", "lead", ld));
+    var list = el("div", "list"), items = LISTINGS.filter(function(x){ return x.cat === c.id; });
+    if (!items.length) list.appendChild(el("p", "fnote", L3("Nothing here yet.", "\u0644\u0627 \u0634\u064A\u0621 \u0647\u0646\u0627 \u0628\u0639\u062F.", "Rien ici pour le moment.")));
+    items.forEach(function(it){ list.appendChild(listingNode(it)); });
+    sec.appendChild(list);
+  });
+}
+function paintAds(){
+  var box = document.getElementById("adsBox"); if (!box) return;
+  var vis = ADS.filter(function(a){ return a.where === "all" || view === "qyt"; });
+  box.textContent = "";
+  vis.forEach(function(a){
+    var c = el("div", "card"), h = el("div", "card-h"); h.appendChild(el("h3", null, tr(a.title))); h.appendChild(el("span", "tag", L3("Ad", "\u0625\u0639\u0644\u0627\u0646", "Pub"))); c.appendChild(h);
+    if (a.img) c.appendChild(boxImg(a.img, tr(a.title)));
+    var t = tr(a.text); if (t) c.appendChild(el("p", null, t));
+    var b = linkBtns(a); if (b) c.appendChild(b);
+    c.style.marginBottom = "12px"; box.appendChild(c);
+  });
+  box.hidden = !vis.length || query().length > 0;
+}
 function tabOrder(list){ if (!TABCFG) return list; var pos = {}; TABCFG.forEach(function(c, i){ pos[c.id] = i; }); return list.slice().sort(function(a, b){ return (pos[a] === undefined ? 999 : pos[a]) - (pos[b] === undefined ? 999 : pos[b]); }); }
 function viewOn(v){
   if (!tabShown(v)) return false;
@@ -3524,14 +3607,14 @@ bkForm = function(e){
 /* ===== ONLY OWNER: a tab that exists only on a phone that holds the owner key. It asks for YOUR 4-digit key (set inside the app, never written in the Sheet).
    "Forgot key?" sends a code to your owner email. English only (it is for you, not for guests). ===== */
 var nwOwnerPin = "";                                              /* in memory only: never saved on the phone */
-var OERR = {pin:"Wrong key.", locked:"Too many wrong tries. Press \"Forgot key?\" to reset it with your email.", key:"This phone is not the owner phone. Open your owner link again.", format:"The key must be exactly 4 digits.", code:"Wrong code.", expired:"The code expired. Ask for a new one.", state:"A key is already set.", email:"Type a valid email.", busy:"Too many tries. Try again later.", network:"No connection. Try again.", server:"Problem on the server. Try again.", owner_unset:"No key set yet.", mail:"The email could not be sent. In Apps Script run testOwnerEmail once and allow the permission."};
+var OERR = {pin:"Wrong key.", locked:"Too many wrong tries. Press \"Forgot key?\" to reset it with your email.", key:"This phone is not the owner phone. Open your owner link again.", format:"The key must be exactly 4 digits.", code:"Wrong code.", expired:"The code expired. Ask for a new one.", state:"A key is already set.", email:"Type a valid email.", busy:"Too many tries. Try again later.", network:"No connection. Try again.", link:"A link must start with https://", too_many:"You reached the limit. Delete one first.", server:"Problem on the server. Try again.", owner_unset:"No key set yet.", mail:"The email could not be sent. In Apps Script run testOwnerEmail once and allow the permission."};
 function nwO(action, extra, cb){ var o = {a:action, key:nwOwnerKey(), pin:nwOwnerPin}; for (var k in extra) o[k] = extra[k]; bkPost(o, cb); }
 function nwOwnerOpen(){ if (nwOwnerKey()) nwOwner(); }
 function nwOwnerTabClick(){ nwOwner(); }
 /* ===== APP TABS EDITOR (only owner): the home screen again, tabs in a lighter color. Press and hold a tab, then drag = move. Tap twice = rename. Eye = hide / show. ===== */
 function nwTabEditor(rows, onSave){
   var L = lang, MAINIDS = ["qyt","bey","hotels","restaurants","cars","taxis","far"], changed = false, drag = null, timer = null, st = null, last = {t:0, id:""};
-  function dflt(id, l){ return (T[l] && T[l]["tab_" + id]) || (T.en && T.en["tab_" + id]) || id; }
+  function dflt(id, l){ return (T[l] && T[l]["tab_" + id]) || (T.en && T.en["tab_" + id]) || catName(id, l) || id; }
   function nameOf(r){ return r[L] || dflt(r.id, L); }
   var ov = el("div"); ov.setAttribute("role","dialog"); ov.setAttribute("aria-label","Edit app tabs");
   ov.style.cssText = "position:fixed;inset:0;z-index:100000;overflow:auto;background:#f4f1ea;color:#0b1f3a;font-family:inherit;-webkit-user-select:none;user-select:none";
@@ -3662,7 +3745,7 @@ function nwOwner(openTab){
       nwO("owner_overview", {}, function(r){
         if (!r || !r.ok) { clear(); view.appendChild(msg); err(r); if (r && (r.err === "pin" || r.err === "locked")) nwOwnerPin = ""; btn("Back", start, "btn2"); return; }
         clear(); var nav = el("div","bkbtns");
-        [["Bookings", function(){ var p = nwOwnerPin; clearTimeout(idle); document.removeEventListener("visibilitychange", onHide); close(); bkDaily(p); }], ["Numbers", function(){ show("n"); }], ["Providers", function(){ show("p"); }], ["App tabs", function(){ show("t"); }], ["Settings", function(){ show("s"); }]].forEach(function(x){
+        [["Bookings", function(){ var p = nwOwnerPin; clearTimeout(idle); document.removeEventListener("visibilitychange", onHide); close(); bkDaily(p); }], ["Numbers", function(){ show("n"); }], ["Providers", function(){ show("p"); }], ["App tabs", function(){ show("t"); }], ["Ads", function(){ show("a"); }], ["Categories", function(){ show("c"); }], ["Settings", function(){ show("s"); }]].forEach(function(x){
           var b = el("button","btn2", x[0] + (x[0] === "Bookings" && r.bookings.todo ? " (" + r.bookings.todo + ")" : "")); b.type = "button"; b.addEventListener("click", function(){ arm(); x[1](); }); nav.appendChild(b); });
         if (r.sheet_url && /^https:\/\/docs\.google\.com\/spreadsheets\//.test(r.sheet_url)) { var sl = el("a","btn2","Open my Google Sheet"); sl.href = r.sheet_url; sl.target = "_blank"; sl.rel = "noopener noreferrer"; sl.style.cssText = "display:inline-block;text-align:center;text-decoration:none"; nav.appendChild(sl);
           var G = r.sheet_gids || {}, tl = el("div"); tl.style.cssText = "display:flex;flex-wrap:wrap;gap:6px;width:100%;margin-top:4px";
@@ -3671,7 +3754,7 @@ function nwOwner(openTab){
           if (tl.firstChild) nav.appendChild(tl); }
         var body = el("div");
         function show(w){ while (body.firstChild) body.removeChild(body.firstChild); msg.textContent = ""; var save = view; view = body;
-          try { if (w === "n") numbers(r); else if (w === "p") providers(r); else if (w === "t") tabsScreen(); else settings(r); } catch(ex){ view = body; note("Error: " + (ex && ex.message)); }
+          try { if (w === "n") numbers(r); else if (w === "p") providers(r); else if (w === "t") tabsScreen(); else if (w === "a") adsScreen(); else if (w === "c") catsScreen(); else settings(r); } catch(ex){ view = body; note("Error: " + (ex && ex.message)); }
           view = save; box.scrollTop = 0; try { body.scrollIntoView(); } catch(e){} }
         function numbers(r){ var S = r.stats;
           row("App visits today / 7 days / 30 days", S.t[0] + " / " + S.w[0] + " / " + S.m[0]); row("Installs (Android, computer)", S.t[1] + " / " + S.w[1] + " / " + S.m[1]); row("Opened from the icon", S.t[2] + " / " + S.w[2] + " / " + S.m[2]);
@@ -3721,6 +3804,77 @@ function nwOwner(openTab){
           view.appendChild(el("h4",null,"Provider points (top 10)")); if (!r.top.length) note("No points yet."); r.top.forEach(function(t){ row(t.name, t.points + " pts, " + t.months + " free month(s) earned"); });
           view.appendChild(el("h4",null,"Paused after reports")); if (!r.paused.length) note("None."); r.paused.forEach(function(n){ row(n, "paused"); });
           note("To change a provider, open the tab in your Google Sheet."); }
+
+        function inBody(fn){ var sv = view; view = body; try { fn(); } finally { view = sv; } }
+        function wipe(){ while (body.firstChild) body.removeChild(body.firstChild); }
+        function mkForm(specs, vals){
+          var ins = {};
+          specs.forEach(function(sp){
+            var l = el("label","bkf",sp[1]), i;
+            if (sp[2] === "yn") { i = el("select"); [["yes","Yes"],["no","No"]].forEach(function(o){ var op = el("option",null,o[1]); op.value = o[0]; i.appendChild(op); }); i.style.cssText = "font:inherit;min-height:44px;width:100%"; }
+            else if (sp[2] === "where") { i = el("select"); [["home","Home page only"],["all","Every page"]].forEach(function(o){ var op = el("option",null,o[1]); op.value = o[0]; i.appendChild(op); }); i.style.cssText = "font:inherit;min-height:44px;width:100%"; }
+            else { i = bkInput("text"); if (sp[2] === "ltr") i.setAttribute("dir","ltr"); }
+            i.value = vals[sp[0]] === undefined ? "" : vals[sp[0]]; l.appendChild(i); view.appendChild(l); ins[sp[0]] = i;
+          });
+          return function(){ var o = {}; for (var k in ins) o[k] = ins[k].value.trim(); return o; };
+        }
+        function adsScreen(){
+          var AF = [["active","Show this ad?","yn"],["title_en","Title (English)"],["title_ar","Title (Arabic, optional)"],["title_fr","Title (French, optional)"],["text_en","Text (English)"],["text_ar","Text (Arabic, optional)"],["text_fr","Text (French, optional)"],["image","Picture link (https://..., optional)","ltr"],["url","Website link (https://..., optional)","ltr"],["whatsapp","WhatsApp number, digits only (optional)","ltr"],["start","Start date YYYY-MM-DD (optional)","ltr"],["end","Last day YYYY-MM-DD (optional)","ltr"],["where","Where to show it","where"]];
+          function paint(d){ inBody(function(){ wipe();
+            note("Ads are " + (d.on ? "ON. Visitors see the active ads below." : "OFF. Visitors see no ads, even if you add some.") + " Every ad is marked \"Ad\" in the app.");
+            btn(d.on ? "Turn ads OFF" : "Turn ads ON", function(bt){ bt.disabled = true; nwO("owner_ads_on", {on:!d.on}, function(x){ inBody(function(){ bt.disabled = false; if (!x || !x.ok) { err(x); return; } d.on = !!x.on; paint(d); msg.textContent = "Saved. Everyone sees it in about 5 minutes."; }); }); });
+            view.appendChild(el("h4",null,"My ads (" + d.ads.length + ")"));
+            if (!d.ads.length) note("No ads yet.");
+            d.ads.forEach(function(a){ row(a.title_en || a.title_ar || a.title_fr, a.active ? "on" : "off");
+              var bx = el("div"); bx.style.cssText = "display:flex;gap:8px;margin:4px 0 8px"; view.appendChild(bx);
+              [["Edit", function(){ edit(d, a); }], ["Delete", function(){ if (!confirm("Delete this ad?")) return; nwO("owner_ad_delete", {id:a.id}, function(x){ inBody(function(){ if (!x || !x.ok) { err(x); return; } paint(x); msg.textContent = "Deleted."; }); }); }]].forEach(function(z){ var b = el("button","btn2",z[0]); b.type = "button"; b.style.margin = "0"; b.addEventListener("click", function(){ arm(); z[1](); }); bx.appendChild(b); }); });
+            btn("Add an ad", function(){ edit(d, {active:true, where:"home"}); }, "btn2");
+          }); }
+          function edit(d, a){ inBody(function(){ wipe(); note(a.id ? "Edit this ad." : "New ad. You can leave the Arabic and French boxes empty.");
+            var vals = {}; for (var k in a) vals[k] = a[k]; vals.active = a.active === false ? "no" : "yes";
+            var get = mkForm(AF, vals);
+            btn("Save", function(bt){ var o = get(); o.id = a.id; o.active = o.active !== "no"; bt.disabled = true;
+              nwO("owner_ad_save", o, function(x){ inBody(function(){ bt.disabled = false; if (!x || !x.ok) { if (x && x.err === "format") msg.textContent = "Please type a title."; else err(x); return; } paint(x.data); msg.textContent = "Saved. Everyone sees it in about 5 minutes."; }); }); });
+            btn("Back", function(){ paint(d); }, "btn2");
+          }); }
+          inBody(function(){ note("Loading..."); });
+          nwO("owner_ads_get", {}, function(x){ inBody(function(){ wipe(); if (!x || !x.ok) { err(x); return; } paint(x); }); });
+        }
+        function catsScreen(){
+          var CF = [["name_en","Tab name (English)"],["name_ar","Tab name (Arabic, optional)"],["name_fr","Tab name (French, optional)"],["icon","Small emoji for the tab (optional)"],["lead_en","Short intro (English, optional)"],["lead_ar","Short intro (Arabic, optional)"],["lead_fr","Short intro (French, optional)"]];
+          var IF = [["active","Show this item?","yn"],["name_en","Name (English)"],["name_ar","Name (Arabic, optional)"],["name_fr","Name (French, optional)"],["desc_en","Details (English)"],["desc_ar","Details (Arabic, optional)"],["desc_fr","Details (French, optional)"],["area","Place or area (optional)"],["phone","Phone (optional)","ltr"],["whatsapp","WhatsApp number, digits only (optional)","ltr"],["url","Website link (https://..., optional)","ltr"],["image","Picture link (https://..., optional)","ltr"]];
+          function done(x){ if (!x || !x.ok) { if (x && x.err === "format") msg.textContent = "Please type a name."; else err(x); return false; } return true; }
+          function list(cats){ inBody(function(){ wipe();
+            note("Add a category and its tab appears in the app, next to the other tabs. No category = no new tab.");
+            if (!cats.length) note("You have no categories yet.");
+            cats.forEach(function(c){ row((c.icon ? c.icon + " " : "") + (c.name_en || c.name_ar || c.name_fr), c.items.length + " items");
+              var bx = el("div"); bx.style.cssText = "display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 8px"; view.appendChild(bx);
+              [["Open", function(){ items(cats, c); }], ["Rename", function(){ editCat(cats, c); }], ["Delete", function(){ if (!confirm("Delete this category, its tab and all its items?")) return; nwO("owner_cat_delete", {id:c.id}, function(x){ if (done(x)) { list(x.cats); msg.textContent = "Deleted."; } }); }]].forEach(function(z){ var b = el("button","btn2",z[0]); b.type = "button"; b.style.margin = "0"; b.addEventListener("click", function(){ arm(); z[1](); }); bx.appendChild(b); }); });
+            btn("Add a category", function(){ editCat(cats, {}); });
+          }); }
+          function editCat(cats, c){ inBody(function(){ wipe(); note(c.id ? "Rename this category." : "New category. After saving, add items to it.");
+            var get = mkForm(CF, c);
+            btn("Save", function(bt){ var o = get(); o.id = c.id; bt.disabled = true; nwO("owner_cat_save", o, function(x){ inBody(function(){ bt.disabled = false; }); if (done(x)) { list(x.cats); msg.textContent = "Saved. The new tab shows in the app in about 5 minutes."; } }); });
+            btn("Back", function(){ list(cats); }, "btn2");
+          }); }
+          function items(cats, c){ inBody(function(){ wipe(); view.appendChild(el("h4",null,(c.name_en || c.name_ar || c.name_fr)));
+            if (!c.items.length) note("No items yet.");
+            c.items.forEach(function(it){ row(it.name_en || it.name_ar || it.name_fr, it.active ? "on" : "off");
+              var bx = el("div"); bx.style.cssText = "display:flex;gap:8px;margin:4px 0 8px"; view.appendChild(bx);
+              [["Edit", function(){ editItem(cats, c, it); }], ["Delete", function(){ if (!confirm("Delete this item?")) return; nwO("owner_listing_delete", {id:it.id}, function(x){ if (done(x)) { var nc = x.cats.filter(function(z){ return z.id === c.id; })[0] || c; items(x.cats, nc); msg.textContent = "Deleted."; } }); }]].forEach(function(z){ var b = el("button","btn2",z[0]); b.type = "button"; b.style.margin = "0"; b.addEventListener("click", function(){ arm(); z[1](); }); bx.appendChild(b); }); });
+            btn("Add an item", function(){ editItem(cats, c, {active:true}); });
+            btn("Back", function(){ list(cats); }, "btn2");
+          }); }
+          function editItem(cats, c, it){ inBody(function(){ wipe(); note(it.id ? "Edit this item." : "New item in this category.");
+            var vals = {}; for (var k in it) vals[k] = it[k]; vals.active = it.active === false ? "no" : "yes";
+            var get = mkForm(IF, vals);
+            btn("Save", function(bt){ var o = get(); o.id = it.id; o.category = c.id; o.active = o.active !== "no"; bt.disabled = true;
+              nwO("owner_listing_save", o, function(x){ inBody(function(){ bt.disabled = false; }); if (done(x)) { var nc = x.cats.filter(function(z){ return z.id === c.id; })[0] || c; items(x.cats, nc); msg.textContent = "Saved. Everyone sees it in about 5 minutes."; } }); });
+            btn("Back", function(){ items(cats, c); }, "btn2");
+          }); }
+          inBody(function(){ note("Loading..."); });
+          nwO("owner_cats_get", {}, function(x){ inBody(function(){ wipe(); if (!x || !x.ok) { err(x); return; } list(x.cats); }); });
+        }
         function tabsScreen(){
           var rows = null, opened = false;
           function send(list, done){ nwO("owner_tabs_save", {rows: list.map(function(r){ return {id:r.id, show:r.show, name_en:r.en, name_ar:r.ar, name_fr:r.fr}; })}, done); }
@@ -3800,6 +3954,7 @@ function applyContent(j){
       if (cl.length) set[map[k]](cl);
     }
   });
+  registerCats(j);
   if (Array.isArray(j.tabs)) {      /* the owner's tab names, order and hidden tabs */
     var tc = []; j.tabs.forEach(function(x){ if (x && typeof x.id === "string" && VIEWS.concat(["air"]).indexOf(x.id) > -1) { var nm = x.name && typeof x.name === "object" ? x.name : {}; tc.push({id: x.id, show: x.show !== false, name: {en: String(nm.en || "").slice(0, 40), ar: String(nm.ar || "").slice(0, 40), fr: String(nm.fr || "").slice(0, 40)}}); } });
     TABCFG = tc.length ? tc : null;
